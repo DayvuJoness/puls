@@ -112,7 +112,7 @@ main{flex:1;min-width:0;display:flex;flex-direction:column}
     <div class="brand"><div class="logo"></div><b>Пульс</b><small>MOEX · ISS</small></div>
     <input id="q" placeholder="Поиск: SBER, золото…" autocomplete="off">
     <div id="list"></div>
-    <div class="foot" id="foot">Источник: iss.moex.com. Бесплатные данные по акциям и фьючерсам идут с задержкой ~15 мин.</div>
+    <div class="foot" id="foot">Источник: iss.moex.com. Индексы — в реальном времени; акции и фьючерсы на бесплатном ISS — с задержкой 15 мин.</div>
   </aside>
   <main>
     <header id="top">
@@ -125,7 +125,6 @@ main{flex:1;min-width:0;display:flex;flex-direction:column}
     <div id="chartWrap">
       <canvas id="cv"></canvas>
       <div id="ohlc" class="num"></div>
-      <div id="banner">Нет связи с ISS — демо-данные<button id="retry">повторить</button></div>
       <div id="loader"><span>Загружаю свечи…</span></div>
     </div>
     <div id="bar">
@@ -158,7 +157,6 @@ const decOf=p=>{const a=Math.abs(p);return a<1?5:a<10?4:a<1000?3:2};
 const fmt=(p,d)=>p==null||!isFinite(p)?'—':p.toLocaleString('ru-RU',{minimumFractionDigits:d??decOf(p),maximumFractionDigits:d??decOf(p)});
 const fmtV=v=>v>=1e9?(v/1e9).toFixed(2)+' млрд':v>=1e6?(v/1e6).toFixed(2)+' млн':v>=1e3?(v/1e3).toFixed(1)+' тыс':String(Math.round(v));
 const MON=['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'];
-let DEMO=false;
 
 let ISS_MODE=null,lastErr='';
 function jsonp(url,timeout){
@@ -171,7 +169,6 @@ function jsonp(url,timeout){
   });
 }
 async function iss(path,params,timeout=9000){
-  if(DEMO) throw new Error('demo');
   const url=`${ISS}${path}.json?iss.meta=off&${params}`;
   if(ISS_MODE!=='jsonp'){
     const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),timeout);
@@ -205,8 +202,6 @@ const INST=[
   ...COM.map(([k,n,u,a,kw])=>({k:'C_'+k,g:'Товары (фьючерсы)',sym:k,name:n+(u?', '+u:''),type:'fut',assets:a.split('|'),kw,secid:null})),
 ];
 const byK=Object.fromEntries(INST.map(i=>[i.k,i]));
-const DEMO_PRICE={IMOEX:2750,RTSI:1080,SBER:305,GAZP:128,LKOH:6900,ROSN:430,GMKN:122,NVTK:1150,YDEX:4100,TATN:640,PLZL:2100,VTBR:78,
-  C_GOLD:4050,C_SILV:51,C_BR:63,C_NG:4.3,C_TTF:31,C_COCOA:5600,C_COFFEE:3.9};
 
 function candlePath(i){
   if(i.type==='share') return `/engines/stock/markets/shares/boards/TQBR/securities/${i.secid}/candles`;
@@ -268,36 +263,9 @@ function aggregate(base,tf,iv){
 }
 
 const SER={}; // key -> {base,bars,iv,t,exhausted}
-/* Демо: одна общая функция цены от времени — все таймфреймы и котировки берут цену из неё,
-   поэтому в один и тот же момент цена везде одинакова */
-function h32(n){n=Math.imul(n^(n>>>16),0x45d9f3b);n=Math.imul(n^(n>>>16),0x45d9f3b);return ((n^(n>>>16))>>>0)/4294967296}
-function vnoise(x,seed){const i=Math.floor(x),f=x-i,u=f*f*(3-2*f);const a=h32((i*374761393+seed)|0),b=h32(((i+1)*374761393+seed)|0);return (a+(b-a)*u)*2-1}
-// [период в 15-сек шагах, амплитуда в логарифме цены]
-const OCT=[[1,.00035],[4,.0008],[28,.0015],[120,.0026],[480,.0042],[1920,.007],[5760*2,.012],[5760*9,.024],[5760*40,.05],[5760*160,.09]];
-const demoSeed=inst=>[...(inst.k.replace(/^F_/,''))].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,7);
-function demoPx(inst,ms){
-  const x=Math.floor(ms/15e3),sd=inst._sd??(inst._sd=demoSeed(inst));let s=0;
-  for(let k=0;k<OCT.length;k++)s+=OCT[k][1]*vnoise(x/OCT[k][0]+k*17.31,sd+k*1013);
-  const base=DEMO_PRICE[inst.k]||DEMO_PRICE[inst.k.replace(/^F_/,'')]||100;
-  return base*Math.exp(s)*(inst.k.startsWith('F_')?1.004:1); // фьючерс чуть выше акции (контанго)
-}
-const demoVol=(inst,ms)=>Math.round(200+h32((Math.floor(ms/15e3)*2654435761+inst._sd)|0)*900);
-function demoBar(inst,t,step,until){
-  const end=Math.min(t+step,until);let o=demoPx(inst,t),h=o,l=o,c=o,v=0;
-  for(let m=t;m<end;m+=15e3){const p=demoPx(inst,m);if(p>h)h=p;if(p<l)l=p;c=p;v+=demoVol(inst,m)}
-  if(until>=t+step){c=demoPx(inst,t+step-15e3)}
-  return {t,o,h,l,c,v};
-}
-function demoSeries(inst,tf){
-  const step=tf*6e4,now=Date.now(),n=tf>=1440?300:tf>=240?400:600;
-  const last=Math.floor((now+MSK)/step)*step-MSK,bars=[];
-  for(let i=n-1;i>=0;i--)bars.push(demoBar(inst,last-i*step,step,now+1));
-  return {base:bars,bars,iv:-1,t:Date.now(),exhausted:true,demo:true};
-}
 async function loadSeries(inst,tf,force){
   const key=inst.k+'|'+tf;let s=SER[key];
   if(s&&!force&&Date.now()-s.t<120e3) return s;
-  if(DEMO){return SER[key]=demoSeries(inst,tf)}
   const cfg=TF[tf];
   const base=await fetchCandles(inst,cfg.iv,mskDate(Date.now()-cfg.days*864e5));
   s=SER[key]={base,bars:aggregate(base,tf,cfg.iv),iv:cfg.iv,t:Date.now(),exhausted:false};
@@ -305,7 +273,7 @@ async function loadSeries(inst,tf,force){
 }
 // дозагрузка хвоста: только последние свечи, без перекачки всей истории
 async function syncTail(inst,tf){
-  const s=SER[inst.k+'|'+tf];if(!s||s.demo||!s.base.length) return false;
+  const s=SER[inst.k+'|'+tf];if(!s||!s.base.length) return false;
   const last=s.base[s.base.length-1],d=mskDate(last.t);
   let cnt=0;for(let i=s.base.length-1;i>=0&&mskDate(s.base[i].t)===d;i--)cnt++;
   const fresh=await fetchCandles(inst,s.iv,d,null,Math.max(0,cnt-1));
@@ -320,7 +288,7 @@ async function syncTail(inst,tf){
 }
 // подгрузка более старой истории при прокрутке влево
 async function loadOlder(inst,tf){
-  const s=SER[inst.k+'|'+tf];if(!s||s.demo||s.exhausted||s.loadingOld||!s.base.length) return false;
+  const s=SER[inst.k+'|'+tf];if(!s||s.exhausted||s.loadingOld||!s.base.length) return false;
   s.loadingOld=true;
   try{
     const first=s.base[0].t,cfg=TF[tf];
@@ -603,7 +571,7 @@ async function maybeOlder(){
 let openSeq=0;
 function cacheKey(i,t){return 'pl:c:'+i.k+':'+t}
 function saveCache(i,t,b){
-  if(DEMO)return;const s=b.slice(-1200);
+  const s=b.slice(-1200);
   LS.set(cacheKey(i,t),{s:i.secid,t:s.map(x=>x.t),o:s.map(x=>x.o),h:s.map(x=>x.h),l:s.map(x=>x.l),c:s.map(x=>x.c),v:s.map(x=>x.v)});
 }
 function readCache(i,t){
@@ -614,9 +582,10 @@ async function openChart(inst,t,keepView){
   const seq=++openSeq;cur=inst;tf=t;LS.set('pl:inst',inst.k);LS.set('pl:tf',t);
   renderHeader();highlight();renderTf();
   if(!keepView){view.ready=false;bars=[];cross=null}
-  if(inst.type==='fut'&&!inst.secid&&!DEMO){setStatus('wait','подбор контракта…');try{await resolveFutures()}catch(e){}}
+  $('#loader span').textContent='Загружаю свечи…';
+  if(inst.type==='fut'&&!inst.secid){setStatus('wait','подбор контракта…');try{await resolveFutures()}catch(e){}}
   if(seq!==openSeq)return;
-  if(inst.type==='fut'&&!inst.secid&&!DEMO){bars=[];mark();setStatus('err','контракт не найден на MOEX');$('#loader').classList.remove('on');renderHeader();return}
+  if(inst.type==='fut'&&!inst.secid){bars=[];mark();setStatus('err','контракт не найден на MOEX');$('#loader').classList.remove('on');renderHeader();return}
   renderHeader();
   const mem=SER[inst.k+'|'+t],cached=mem?mem.bars:readCache(inst,t);
   if(cached&&cached.length){setBars(cached,keepView)} else $('#loader').classList.add('on');
@@ -626,17 +595,11 @@ async function openChart(inst,t,keepView){
     setBars(s.bars,!!(cached&&cached.length)||keepView);saveCache(inst,t,s.bars);setStatus('ok');
   }catch(e){
     if(seq!==openSeq)return;
-    if(!cached||!cached.length){enterDemo();return}
-    setStatus('err','нет связи, показан кеш');
-  }finally{if(seq===openSeq)$('#loader').classList.remove('on')}
+    setStatus('err','нет связи с ISS: '+(lastErr||'сеть'));
+    if(!cached||!cached.length){$('#loader span').textContent='Нет связи с ISS ('+(lastErr||'сеть')+'). Повтор через 5 с…';setTimeout(()=>{if(seq===openSeq)openChart(inst,t,false)},5000);return}
+  }finally{if(seq===openSeq&&bars.length)$('#loader').classList.remove('on')}
   refreshLevels(true);
 }
-function enterDemo(){
-  if(DEMO)return;DEMO=true;$('#banner').classList.add('on');$('#banner').firstChild.textContent='Нет связи с ISS ('+(lastErr||'сеть')+') — демо-данные';
-  for(const k in SER)delete SER[k];
-  openChart(cur,tf);
-}
-$('#retry').onclick=()=>location.reload();
 
 /* =================== уровни: загрузка и кнопки =================== */
 async function refreshLevels(force){
@@ -675,7 +638,7 @@ function renderList(){
 }
 function paintRow(i){
   const r=rowEl[i.k];if(!r||!r.isConnected)return;
-  r.classList.toggle('off',i.type==='fut'&&!i.secid&&futResolved&&!DEMO);
+  r.classList.toggle('off',i.type==='fut'&&!i.secid&&futResolved);
   r.querySelector('.s').textContent=i.type==='fut'?(i.secid||i.sym):i.sym;
   const q=Q[i.k];if(!q)return;
   r.querySelector('.p').textContent=fmt(q.p);
@@ -709,7 +672,7 @@ let stState='',lastOk=0;
 function setStatus(s,txt){
   if(s==='ok')lastOk=Date.now();
   const el=$('#status');el.className=s;
-  $('#stText').textContent=txt||(DEMO?'демо-режим':'обновлено '+new Date().toLocaleTimeString('ru-RU'));
+  $('#stText').textContent=txt||('обновлено '+new Date().toLocaleTimeString('ru-RU')+(cur.type==='index'?' · реальное время':' · задержка ISS 15 мин'));
 }
 
 /* =================== котировки (весь список одним заходом) =================== */
@@ -726,7 +689,6 @@ function applyQuote(inst,o){
   }
 }
 async function pollQuotes(){
-  if(DEMO){demoTick();return}
   const shares=INST.filter(i=>i.type==='share'),futs=INST.filter(i=>i.type==='fut'&&i.secid);
   const jobs=[
     iss('/engines/stock/markets/shares/boards/TQBR/securities','iss.only=marketdata&securities='+shares.map(i=>i.secid).join(','),6000)
@@ -740,22 +702,11 @@ async function pollQuotes(){
   renderHeader();
   if(r.some(x=>x.status==='fulfilled'))setStatus('ok');else setStatus('err','нет связи с ISS');
 }
-function demoTick(){
-  const now=Date.now(),day0=Math.floor((now+MSK)/864e5)*864e5-MSK;
-  for(const i of INST){const p=demoPx(i,now),q=Q[i.k]||(Q[i.k]={});q.p=p;q.ch=(p/demoPx(i,day0)-1)*100;paintRow(i)}
-  if(bars.length){
-    const step=tf*6e4;let b=bars[bars.length-1];
-    while(now>=b.t+step){b=demoBar(cur,b.t+step,step,now+1);bars.push(b);if(following())view.right+=1}
-    bars[bars.length-1]=demoBar(cur,b.t,step,now+1);
-  }
-  renderHeader();setStatus('ok');mark();
-}
-
 /* =================== циклы обновления =================== */
 function loop(fn,ms){const run=async()=>{if(!document.hidden){try{await fn()}catch(e){}}setTimeout(run,ms)};setTimeout(run,ms)}
 loop(pollQuotes,1500);
 loop(async()=>{ // свежие свечи активного графика
-  if(DEMO||!bars.length)return;const inst=cur,t=tf;
+  if(!bars.length)return;const inst=cur,t=tf;
   if(await syncTail(inst,t)&&inst===cur&&t===tf){setBars(SER[inst.k+'|'+t].bars,true);saveCache(inst,t,bars)}
 },3000);
 loop(()=>refreshLevels(false),60e3);
