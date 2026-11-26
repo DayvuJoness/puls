@@ -104,6 +104,25 @@ main{flex:1;min-width:0;display:flex;flex-direction:column}
   .lv{padding:6px 8px;gap:5px}
   .tb{padding:6px 9px}
 }
+/* ---------- телефон горизонтально: всё в одну тонкую строку сверху и снизу ---------- */
+@media (orientation:landscape) and (max-height:520px){
+  #side{position:fixed;left:0;top:0;bottom:0;transform:translateX(-100%);transition:transform .2s;width:300px;max-width:60vw}
+  #side.open{transform:none;box-shadow:0 0 40px #000}
+  #scrim.on{display:block;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:15}
+  #menuBtn{display:block;width:30px;height:30px;font-size:15px;border-radius:8px;flex:none}
+  #top{flex-wrap:nowrap;gap:10px;padding:3px 10px;padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right))}
+  .ttl{min-width:0;flex:0 1 auto;white-space:nowrap;overflow:hidden}
+  .ttl #tSym{font-size:14px;line-height:1.1}.ttl #tName{font-size:10px;overflow:hidden;text-overflow:ellipsis}
+  .px{flex:none}#tPrice{font-size:16px}#tChg{font-size:11px;padding:1px 5px}
+  .seg{width:auto;margin-left:auto;padding:2px;flex:none}
+  .seg button{flex:none;padding:3px 9px;font-size:12px}
+  #status{margin-left:0;font-size:10px;min-width:0;flex:0 1 160px}
+  #stText{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #bar{gap:4px;padding:2px 10px;font-size:12px;padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right));padding-bottom:max(2px,env(safe-area-inset-bottom))}
+  #bar .lbl,#bar .full{display:none}
+  .lv{padding:3px 9px;gap:5px}.tb{padding:3px 9px}
+  #ohlc{top:3px;left:8px;font-size:11px;padding:1px 6px}
+}
 </style>
 </head>
 <body>
@@ -112,7 +131,7 @@ main{flex:1;min-width:0;display:flex;flex-direction:column}
     <div class="brand"><div class="logo"></div><b>Пульс</b><small>MOEX · ISS</small></div>
     <input id="q" placeholder="Поиск: SBER, золото…" autocomplete="off">
     <div id="list"></div>
-    <div class="foot" id="foot">Источник: iss.moex.com. Индексы — в реальном времени; акции и фьючерсы на бесплатном ISS — с задержкой 15 мин.</div>
+    <div class="foot" id="foot">Источник: iss.moex.com. Данные iss.moex.com через посредник. Бесплатные данные биржи идут с задержкой ~15 мин; фактическая задержка показана в статусе.</div>
   </aside>
   <main>
     <header id="top">
@@ -668,10 +687,18 @@ function closeSide(){side.classList.remove('open');scrim.classList.remove('on')}
 scrim.onclick=closeSide;
 
 let stState='',lastOk=0;
+function delayText(){
+  const q=Q[cur.k];
+  if(!q||!q.sys)return cur.type==='index'?'индекс':'задержка ISS ~15 мин';
+  const d=(Date.now()-q.sys)/6e4;
+  if(d<2)return 'реальное время';
+  if(d<60)return 'задержка '+Math.round(d)+' мин';
+  const t=new Date(q.sys+MSK);return 'данные на '+String(t.getUTCHours()).padStart(2,'0')+':'+String(t.getUTCMinutes()).padStart(2,'0')+' МСК';
+}
 function setStatus(s,txt){
   if(s==='ok')lastOk=Date.now();
   const el=$('#status');el.className=s;
-  $('#stText').textContent=txt||('обновлено '+new Date().toLocaleTimeString('ru-RU')+(cur.type==='index'?' · реальное время':' · задержка ISS 15 мин'));
+  $('#stText').textContent=txt||('обновлено '+new Date().toLocaleTimeString('ru-RU')+' · '+delayText());
 }
 
 /* =================== котировки (весь список одним заходом) =================== */
@@ -681,6 +708,7 @@ function applyQuote(inst,o){
   const ch=o.LASTTOPREVPRICE??o.LASTCHANGEPRCNT??o.LASTCHANGEPRC;
   if(p==null&&ch==null)return;
   const q=Q[inst.k]||(Q[inst.k]={});if(p!=null)q.p=p;if(ch!=null)q.ch=+ch;
+  if(o.SYSTIME&&String(o.SYSTIME).length>=16)q.sys=parseMsk(String(o.SYSTIME));
   paintRow(inst);
   if(inst===cur&&p!=null&&bars.length){ // мгновенный тик в последнюю свечу
     const b=bars[bars.length-1];
