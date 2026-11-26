@@ -146,7 +146,9 @@ main{flex:1;min-width:0;display:flex;flex-direction:column}
 <script>
 'use strict';
 /* =================== базовые утилиты =================== */
-const ISS='https://iss.moex.com/iss';
+// Данные идут через свой посредник (Cloudflare Worker): он берёт их у iss.moex.com и отдаёт по https
+const ISS_BASES=['https://moex.rus-kimyagar.workers.dev/iss','https://iss.moex.com/iss'];
+let ISS=ISS_BASES[0];
 const MSK=3*3600e3;
 const $=s=>document.querySelector(s);
 const LS={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},
@@ -158,31 +160,28 @@ const fmt=(p,d)=>p==null||!isFinite(p)?'—':p.toLocaleString('ru-RU',{minimumFr
 const fmtV=v=>v>=1e9?(v/1e9).toFixed(2)+' млрд':v>=1e6?(v/1e6).toFixed(2)+' млн':v>=1e3?(v/1e3).toFixed(1)+' тыс':String(Math.round(v));
 const MON=['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'];
 
-let ISS_MODE=null,lastErr='';
-function jsonp(url,timeout){
-  return new Promise((res,rej)=>{
-    const cb='__iss'+Math.random().toString(36).slice(2),sc=document.createElement('script');
-    const done=e=>{clearTimeout(tm);delete window[cb];sc.remove();e?rej(e):0};
-    const tm=setTimeout(()=>done(new Error('timeout')),timeout);
-    window[cb]=d=>{done();res(d)};sc.onerror=()=>done(new Error('script'));
-    sc.src=url+'&callback='+cb;document.head.appendChild(sc);
-  });
+let lastErr='';
+async function fetchJson(url,timeout){
+  const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),timeout);
+  try{
+    const r=await fetch(url,{signal:ctl.signal,cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const t=await r.text();
+    try{return JSON.parse(t)}catch(e){throw new Error('не JSON: '+t.slice(0,40))}
+  }catch(e){throw new Error(e.name==='AbortError'?'таймаут':e.message)}
+  finally{clearTimeout(tm)}
 }
 async function iss(path,params,timeout=9000){
-  const url=`${ISS}${path}.json?iss.meta=off&${params}`;
-  if(ISS_MODE!=='jsonp'){
-    const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),timeout);
-    try{
-      const r=await fetch(url,{signal:ctl.signal,cache:'no-store'});
-      if(!r.ok) throw new Error('HTTP '+r.status);
-      const j=await r.json();ISS_MODE='fetch';return j;
-    }catch(e){
-      lastErr=e.name==='AbortError'?'таймаут':e.message;
-      if(ISS_MODE==='fetch'||String(lastErr).startsWith('HTTP')) throw e;
-    }finally{clearTimeout(tm)}
+  const q=`${path}.json?iss.meta=off&${params}`;
+  try{return await fetchJson(ISS+q,timeout)}
+  catch(e){
+    lastErr=e.message;
+    for(const b of ISS_BASES){ // запасной путь
+      if(b===ISS)continue;
+      try{const j=await fetchJson(b+q,timeout);ISS=b;return j}catch(e2){lastErr+=' / '+e2.message}
+    }
+    throw e;
   }
-  try{const j=await jsonp(url,timeout);ISS_MODE='jsonp';return j}
-  catch(e){lastErr+=' / jsonp: '+e.message;throw e}
 }
 const table=(j,name)=>{const t=j&&j[name];if(!t)return[];const c=t.columns;return t.data.map(r=>{const o={};c.forEach((k,i)=>o[k]=r[i]);return o})};
 
